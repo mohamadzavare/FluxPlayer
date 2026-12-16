@@ -105,6 +105,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -258,6 +259,7 @@ fun PlayerScreen(
     val player = remember { PlayerHolder.getOrCreate(context) }
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsTick by remember { mutableIntStateOf(0) }
     var locked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
@@ -463,7 +465,7 @@ fun PlayerScreen(
     }
 
     // ------------------------------------------------------- auto-hide
-    LaunchedEffect(controlsVisible, isPlaying, locked, showAudioDialog, showSubtitleDialog, showInfoDialog) {
+    LaunchedEffect(controlsVisible, controlsTick, isPlaying, locked, showAudioDialog, showSubtitleDialog, showInfoDialog) {
         if (controlsVisible && isPlaying && !locked &&
             !showAudioDialog && !showSubtitleDialog && !showInfoDialog
         ) {
@@ -744,11 +746,26 @@ fun PlayerScreen(
         if (!inPip) {
             GestureLayer(
                 gesturesEnabled = settings.gesturesEnabled && !locked && !childLocked,
-                locked = locked,
+                locked = locked || childLocked,
                 activity = activity,
                 durationMs = durationMs,
                 currentPosition = { player.currentPosition },
-                onTap = { if (!locked) controlsVisible = !controlsVisible },
+                onTap = {
+                    if (!locked) {
+                        controlsVisible = !controlsVisible
+                        controlsTick++
+                    }
+                },
+                onPinch = { zoomChange, panChange ->
+                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                    zoomOffset = if (zoomScale > 1f) zoomOffset + panChange else Offset.Zero
+                },
+                onPinchEnd = {
+                    if (zoomScale <= 1.01f) {
+                        zoomScale = 1f
+                        zoomOffset = Offset.Zero
+                    }
+                },
                 onDoubleTapSeek = { forward ->
                     val delta = if (forward) 10_000L else -10_000L
                     val target = (player.currentPosition + delta)
@@ -757,49 +774,19 @@ fun PlayerScreen(
                     positionMs = target
                     doubleTapSide = if (forward) 1 else -1
                     controlsVisible = true
+                    controlsTick++
                 },
                 onSeekPreview = { preview -> seekPreviewMs = preview },
                 onSeekCommit = { target ->
                     player.seekTo(target)
                     positionMs = target
                     seekPreviewMs = null
+                    controlsTick++
                 },
                 onIndicator = { text, icon ->
                     gestureText = text
                     gestureIcon = icon
                 },
-            )
-        }
-
-        // Pinch zoom + pan (two fingers only, so one-finger gestures stay).
-        if (!inPip && !locked && !childLocked) {
-            Box(
-                Modifier.fillMaxSize().pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var transformStarted = false
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressed = event.changes.count { it.pressed }
-                            if (pressed >= 2) {
-                                transformStarted = true
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                if (zoomChange != 1f || panChange != Offset.Zero) {
-                                    zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                    zoomOffset = if (zoomScale > 1f) {
-                                        zoomOffset + panChange
-                                    } else Offset.Zero
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        } while (event.changes.any { it.pressed })
-                        if (transformStarted && zoomScale <= 1.01f) {
-                            zoomScale = 1f
-                            zoomOffset = Offset.Zero
-                        }
-                    }
-                }
             )
         }
 
@@ -1540,6 +1527,8 @@ private fun GestureLayer(
     durationMs: Long,
     currentPosition: () -> Long,
     onTap: () -> Unit,
+    onPinch: (zoomChange: Float, panChange: Offset) -> Unit,
+    onPinchEnd: () -> Unit,
     onDoubleTapSeek: (forward: Boolean) -> Unit,
     onSeekPreview: (Long?) -> Unit,
     onSeekCommit: (Long) -> Unit,
@@ -1554,6 +1543,29 @@ private fun GestureLayer(
 
     Box(
         Modifier.fillMaxSize()
+            // Pinch zoom observer: Initial pass, only consumes when 2+ fingers
+            // are down, so single-tap / double-tap / drag below still work.
+            .pointerInput(locked) {
+                if (locked) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var transformStarted = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2) {
+                            transformStarted = true
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                onPinch(zoomChange, panChange)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (transformStarted) onPinchEnd()
+                }
+            }
             .pointerInput(locked) {
                 detectTapGestures(
                     onTap = { onTap() },
