@@ -1317,21 +1317,38 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                         fontWeight = FontWeight.Bold,
                     )
                 }
+                if (info.apkUrl.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "فایل APK در این ریلیز پیدا نشد؛ بعداً دوباره بررسی کنید.",
+                        color = CdmColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         },
         confirmButton = {
             when {
                 downloadedFile != null -> TextButton(onClick = {
                     val file = downloadedFile ?: return@TextButton
-                    if (UpdateChecker.canInstall(context)) {
-                        UpdateChecker.installApk(context, file)
-                    } else {
+                    runCatching {
+                        if (UpdateChecker.canInstall(context)) {
+                            UpdateChecker.installApk(context, file)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "اول اجازه نصب از این برنامه را بدهید",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            UpdateChecker.openInstallPermissionSettings(context)
+                        }
+                    }.onFailure { e ->
                         Toast.makeText(
                             context,
-                            "اول اجازه نصب از این برنامه را بدهید",
+                            e.message ?: "نصب به‌روزرسانی شروع نشد؛ دوباره تلاش کنید",
                             Toast.LENGTH_LONG,
                         ).show()
-                        UpdateChecker.openInstallPermissionSettings(context)
                     }
                 }) { Text("نصب") }
                 downloading -> TextButton(onClick = {}, enabled = false) { Text("در حال دانلود…") }
