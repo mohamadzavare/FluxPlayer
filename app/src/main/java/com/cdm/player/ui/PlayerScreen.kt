@@ -338,8 +338,15 @@ fun PlayerScreen(
             listOf(MediaItem.fromUri(request.uri))
         }
         val startIndex = request.startIndex.coerceIn(0, items.lastIndex)
-        player.setMediaItems(items, startIndex, 0L)
-        player.prepare()
+        val started = runCatching {
+            player.setMediaItems(items, startIndex, 0L)
+            player.prepare()
+        }
+        if (started.isFailure) {
+            errorMessage = "پخش این ویدیو شروع نشد؛ یک بار دیگر تلاش کنید."
+            controlsVisible = true
+            return@LaunchedEffect
+        }
 
         if (settings.resumeEnabled) {
             val saved = runCatching { prefs.positionFor(uriAt(startIndex)) }.getOrDefault(0L)
@@ -350,7 +357,7 @@ fun PlayerScreen(
             }
         }
         PlayerHolder.delayProcessor.delayMs = settings.audioDelayMs
-        AudioFx.attach(player.audioSessionId)
+        runCatching { AudioFx.attach(player.audioSessionId) }
         AudioFx.setBoostPercent(settings.volumeBoostPercent)
         AudioFx.setEqualizerEnabled(settings.equalizerEnabled)
         scope.launch {
@@ -361,7 +368,7 @@ fun PlayerScreen(
                 AudioFx.applyPreset(settings.equalizerPreset)
             }
         }
-        player.play()
+        runCatching { player.play() }
         scope.launch {
             prefs.addRecent(uriAt(startIndex), titleAt(startIndex), player.currentPosition, 0L)
         }
@@ -695,14 +702,16 @@ fun PlayerScreen(
                     }
                     // Embedded-subtitle style from settings.
                     view.subtitleView?.let { subtitleView ->
-                        val fg = android.graphics.Color.parseColor(
-                            when (settings.subtitleColor.trim()) {
-                                "سفید" -> "#FFFFFF"
-                                "زرد" -> "#FFEB3B"
-                                "سبز" -> "#69F0AE"
-                                else -> settings.subtitleColor.trim().ifBlank { "#FFFFFF" }
-                            }
-                        )
+                        val fg = runCatching {
+                            android.graphics.Color.parseColor(
+                                when (settings.subtitleColor.trim()) {
+                                    "سفید" -> "#FFFFFF"
+                                    "زرد" -> "#FFEB3B"
+                                    "سبز" -> "#69F0AE"
+                                    else -> settings.subtitleColor.trim().ifBlank { "#FFFFFF" }
+                                }
+                            )
+                        }.getOrDefault(android.graphics.Color.WHITE)
                         val bg = if (settings.subtitleBackground) {
                             android.graphics.Color.argb(160, 0, 0, 0)
                         } else {
@@ -993,12 +1002,23 @@ fun PlayerScreen(
                     }
                     AndroidView(
                         factory = { ctx ->
-                            androidx.mediarouter.app.MediaRouteButton(ctx).apply {
-                                runCatching {
-                                    com.google.android.gms.cast.framework.CastButtonFactory
-                                        .setUpMediaRouteButton(ctx, this)
+                            // MediaRouteButton extends AppCompatImageButton and
+                            // CRASHES under a non-AppCompat theme ("You need to
+                            // use a Theme.AppCompat theme..."). Our activity theme
+                            // is plain Material, so wrap with an AppCompat theme
+                            // and never let Cast setup kill playback.
+                            runCatching {
+                                val themed = android.view.ContextThemeWrapper(
+                                    ctx,
+                                    androidx.appcompat.R.style.Theme_AppCompat_NoActionBar,
+                                )
+                                androidx.mediarouter.app.MediaRouteButton(themed).apply {
+                                    runCatching {
+                                        com.google.android.gms.cast.framework.CastButtonFactory
+                                            .setUpMediaRouteButton(ctx, this)
+                                    }
                                 }
-                            }
+                            }.getOrElse { android.view.View(ctx) }
                         },
                         modifier = Modifier.size(46.dp),
                     )
