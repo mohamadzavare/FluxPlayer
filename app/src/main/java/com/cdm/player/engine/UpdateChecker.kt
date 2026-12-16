@@ -1,6 +1,7 @@
 package com.cdm.player.engine
 
 import android.content.Context
+import com.cdm.player.BuildConfig
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -23,7 +24,7 @@ data class UpdateInfo(
 )
 
 object UpdateChecker {
-    const val currentVersion: String = "1.2"
+    val currentVersion: String get() = BuildConfig.VERSION_NAME
 
     suspend fun check(repo: String): UpdateInfo = withContext(Dispatchers.IO) {
         val clean = repo.trim().trim('/')
