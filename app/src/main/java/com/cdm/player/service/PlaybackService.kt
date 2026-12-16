@@ -46,8 +46,23 @@ object PlayerHolder {
                             .setAudioProcessors(arrayOf(delayProcessor, androidx.media3.common.audio.SonicAudioProcessor()))
                             .build()
                     }
-                }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                ExoPlayer.Builder(appContext, renderersFactory).build()
+                }
+                // FFmpeg extension renderers first (AC3/DTS...); if the native
+                // decoder fails to load on this device, fall back to the
+                // built-in renderers instead of crashing on tap-to-play.
+                runCatching {
+                    renderersFactory.setExtensionRendererMode(
+                        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                    )
+                    ExoPlayer.Builder(appContext, renderersFactory).build()
+                }.getOrElse {
+                    runCatching {
+                        renderersFactory.setExtensionRendererMode(
+                            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                        )
+                        ExoPlayer.Builder(appContext, renderersFactory).build()
+                    }.getOrElse { ExoPlayer.Builder(appContext).build() }
+                }
             }.also { player = it }
         }
 }
@@ -73,8 +88,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = PlayerHolder.getOrCreate(this)
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = runCatching {
+            MediaSession.Builder(this, PlayerHolder.getOrCreate(this)).build()
+        }.getOrNull()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
