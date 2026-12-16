@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.cdm.player"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.cdm.player"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     // ONE fixed signing key for every build (debug + release), committed in
