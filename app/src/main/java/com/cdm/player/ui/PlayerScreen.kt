@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1168,9 +1169,9 @@ fun PlayerScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                // Center controls
+                // Center controls, nudged below screen center per user request.
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().offset(y = 56.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
