@@ -26,11 +26,21 @@ class DelayAudioProcessor : BaseAudioProcessor() {
     private var filled = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        // Never throw here: an unhandled format would kill playback for
+        // float/24-bit audio. Unknown encodings pass through with no delay.
+        val bytesPerSample = when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT -> 2
+            C.ENCODING_PCM_24BIT -> 3
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+            else -> 0
         }
-        val bytesPerMs = inputAudioFormat.sampleRate * inputAudioFormat.channelCount * 2 / 1000
-        ring = ByteArray((bytesPerMs * 2000).coerceAtLeast(1))
+        if (bytesPerSample == 0) {
+            ring = ByteArray(0)
+        } else {
+            val bytesPerMs = inputAudioFormat.sampleRate *
+                inputAudioFormat.channelCount * bytesPerSample / 1000
+            ring = ByteArray((bytesPerMs * 2000).coerceAtLeast(1))
+        }
         writePos = 0
         filled = 0
         return inputAudioFormat
@@ -62,9 +72,14 @@ class DelayAudioProcessor : BaseAudioProcessor() {
     private fun delayBytes(): Int {
         if (delayMs <= 0 || ring.isEmpty()) return 0
         val format = inputAudioFormat
-        val bytesPerMs = format.sampleRate * format.channelCount * 2 / 1000
+        val bytesPerSample = when (format.encoding) {
+            C.ENCODING_PCM_24BIT -> 3
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+            else -> 2
+        }
+        val bytesPerMs = format.sampleRate * format.channelCount * bytesPerSample / 1000
         // Keep frame alignment (whole samples across channels).
-        val frame = (format.channelCount * 2).coerceAtLeast(1)
+        val frame = (format.channelCount * bytesPerSample).coerceAtLeast(1)
         return (bytesPerMs * delayMs.coerceAtMost(2000) / frame) * frame
     }
 
