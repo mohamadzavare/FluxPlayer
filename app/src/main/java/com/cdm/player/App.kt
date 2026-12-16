@@ -11,9 +11,22 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Record the last crash so the next launch can show it in Persian
+        // instead of the app silently exiting with no clue.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                java.io.File(filesDir, CRASH_FILE).writeText(
+                    android.util.Log.getStackTraceString(error)
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
     }
 
     companion object {
+        const val CRASH_FILE = "last-crash.txt"
+
         lateinit var instance: App
             private set
     }
