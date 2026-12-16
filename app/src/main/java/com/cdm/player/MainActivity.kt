@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -163,6 +166,32 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+
+                // Show the previous crash (if any) instead of silent exits.
+                var crashText by remember {
+                    mutableStateOf(
+                        runCatching {
+                            val f = java.io.File(filesDir, App.CRASH_FILE)
+                            if (f.exists()) f.readText().take(1500) else null
+                        }.getOrNull()
+                    )
+                }
+                crashText?.let { crash ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            runCatching { java.io.File(filesDir, App.CRASH_FILE).delete() }
+                            crashText = null
+                        },
+                        title = { Text("برنامه دفعه قبل بسته شد") },
+                        text = { Text("علت خطا:\n$crash") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                runCatching { java.io.File(filesDir, App.CRASH_FILE).delete() }
+                                crashText = null
+                            }) { Text("باشه") }
+                        },
+                    )
                 }
 
                 updateInfo?.let { info ->
