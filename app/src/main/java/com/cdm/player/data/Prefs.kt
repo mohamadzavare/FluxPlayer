@@ -22,7 +22,7 @@ data class AppSettings(
     val subtitleBackground: Boolean = true,
     val subtitleBottomPaddingDp: Int = 24,
     val autoUpdateCheck: Boolean = true,
-    val updateRepo: String = "mohamadzavare/flux-player",
+    val updateRepo: String = "mohamadzavare/FluxPlayer",
     val backgroundPlay: Boolean = false,
     val volumeBoostPercent: Int = 100,
     val audioDelayMs: Int = 0,
@@ -72,7 +72,7 @@ class Prefs(private val context: Context) {
             // v1.2 rename: installs that still hold the old default repo
             // (CDM Player era) are migrated to the new Flux Player repo.
             updateRepo = when (val saved = p[Keys.updateRepo]) {
-                null, "mohamadzavare/cdm-player" -> "mohamadzavare/flux-player"
+                null, "mohamadzavare/cdm-player", "mohamadzavare/flux-player" -> "mohamadzavare/FluxPlayer"
                 else -> saved
             },
             backgroundPlay = p[Keys.backgroundPlay] ?: false,
