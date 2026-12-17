@@ -32,10 +32,11 @@ data class AccentPalette(
 
 val ACCENTS: List<AccentPalette> = listOf(
     AccentPalette("silver", "نقره‌ای", Color(0xFFC7CED8), Color(0xFFF4F6F8), Color(0xFF7E8894), Color(0xFF14171C)),
+    AccentPalette("gold", "طلایی", Color(0xFFF5C518), Color(0xFFFFE27A), Color(0xFFC98F04), Color(0xFF241A02)),
     AccentPalette("emerald", "سبز زمردی", Color(0xFF2FBF8F), Color(0xFF7FE7C4), Color(0xFF0E7A5F), Color(0xFF04150E)),
+    AccentPalette("wine", "قرمز شرابی", Color(0xFFC94F6D), Color(0xFFF2A0B5), Color(0xFF7E1F38), Color(0xFF2B0A14)),
     AccentPalette("teal", "فیروزه‌ای", Color(0xFF35C4B5), Color(0xFF8FE8DD), Color(0xFF127A70), Color(0xFF04211D)),
     AccentPalette("coral", "قرمز مرجانی", Color(0xFFFF7A59), Color(0xFFFFB59E), Color(0xFFD94F30), Color(0xFF2B0D05)),
-    AccentPalette("gold", "طلایی", Color(0xFFF5C518), Color(0xFFFFE27A), Color(0xFFC98F04), Color(0xFF241A02)),
 )
 
 fun accentOf(key: String): AccentPalette = ACCENTS.firstOrNull { it.key == key } ?: ACCENTS.first()
