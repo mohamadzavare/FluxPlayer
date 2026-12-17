@@ -28,6 +28,8 @@ data class AppSettings(
     val audioDelayMs: Int = 0,
     val equalizerEnabled: Boolean = false,
     val equalizerPreset: String = "flat",
+    val gridView: Boolean = false,
+    val nightMode: Boolean = false,
 )
 
 private val Context.dataStore by preferencesDataStore(name = "cdm_player")
@@ -57,6 +59,8 @@ class Prefs(private val context: Context) {
         val eqEnabled = booleanPreferencesKey("eq_enabled")
         val eqPreset = stringPreferencesKey("eq_preset")
         val eqBands = stringPreferencesKey("eq_bands_json")
+        val gridView = booleanPreferencesKey("grid_view")
+        val nightMode = booleanPreferencesKey("night_mode")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -80,6 +84,8 @@ class Prefs(private val context: Context) {
             audioDelayMs = p[Keys.audioDelay] ?: 0,
             equalizerEnabled = p[Keys.eqEnabled] ?: false,
             equalizerPreset = p[Keys.eqPreset] ?: "flat",
+            gridView = p[Keys.gridView] ?: false,
+            nightMode = p[Keys.nightMode] ?: false,
         )
     }
 
@@ -97,6 +103,8 @@ class Prefs(private val context: Context) {
     suspend fun setAudioDelay(v: Int) = edit { it[Keys.audioDelay] = v.coerceIn(-2000, 2000) }
     suspend fun setEqualizerEnabled(v: Boolean) = edit { it[Keys.eqEnabled] = v }
     suspend fun setEqualizerPreset(v: String) = edit { it[Keys.eqPreset] = v }
+    suspend fun setGridView(v: Boolean) = edit { it[Keys.gridView] = v }
+    suspend fun setNightMode(v: Boolean) = edit { it[Keys.nightMode] = v }
     suspend fun setEqualizerBands(levels: List<Int>) =
         edit { it[Keys.eqBands] = JSONArray(levels).toString() }
     suspend fun equalizerBands(): List<Int> {
