@@ -7,6 +7,15 @@ import android.os.Build
 import android.util.Size
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,13 +41,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
@@ -86,6 +101,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cdm.player.data.AppSettings
 import com.cdm.player.data.PlayRequest
+import com.cdm.player.data.RecentItem
+import com.cdm.player.data.SeriesGroup
+import com.cdm.player.data.SeriesParser
 import com.cdm.player.data.Prefs
 import com.cdm.player.data.VideoItem
 import com.cdm.player.engine.UpdateChecker
@@ -133,8 +151,17 @@ fun HomeRoot(
 
     Column(Modifier.fillMaxSize().background(CdmColors.Background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (tab) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith
+                        (fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { -it / 12 })
+                },
+                label = "homeTabs",
+            ) { currentTab ->
+            when (currentTab) {
                 HomeTab.Videos -> VideosTab(
+                    settings = settings,
                     videos = visibleVideos,
                     loading = loading,
                     hasPermission = hasPermission,
@@ -162,6 +189,7 @@ fun HomeRoot(
                 HomeTab.Recent -> RecentTab(videos = visibleVideos, prefs = prefs, onPlay = onPlay)
                 HomeTab.Network -> NetworkScreen(prefs = prefs, onPlay = onPlay)
                 HomeTab.Settings -> SettingsTab(settings = settings, prefs = prefs, videos = videos, onPlay = onPlay)
+            }
             }
         }
         BottomNav(tab) { tab = it }
@@ -214,6 +242,7 @@ private fun BottomNav(current: HomeTab, onSelect: (HomeTab) -> Unit) {
 
 @Composable
 private fun VideosTab(
+    settings: AppSettings,
     videos: List<VideoItem>,
     loading: Boolean,
     hasPermission: Boolean,
@@ -231,6 +260,7 @@ private fun VideosTab(
     var sortMenu by remember { mutableStateOf(false) }
     var infoVideo by remember { mutableStateOf<VideoItem?>(null) }
     val favorites by prefs.favorites.collectAsState(initial = emptySet())
+    val recents by prefs.recents.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
     val filtered = remember(videos, query, sort) {
@@ -244,6 +274,8 @@ private fun VideosTab(
         }
     }
     val folders = remember(videos) { groupFolders(videos) }
+    val series = remember(videos) { SeriesParser.group(videos) }
+    var openSeries by remember { mutableStateOf<SeriesGroup?>(null) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -315,6 +347,28 @@ private fun VideosTab(
             }
         }
 
+        if (hasPermission && !loading && query.isBlank()) {
+            val hero = recents.firstOrNull { r ->
+                r.positionMs > 5_000L && (r.durationMs <= 0L || r.positionMs < r.durationMs - 10_000L)
+            }
+            if (hero != null) {
+                item {
+                    ContinueWatchingHero(
+                        recent = hero,
+                        video = videos.firstOrNull { it.uri == hero.uri },
+                        onPlay = {
+                            val v = videos.firstOrNull { it.uri == hero.uri }
+                            if (v != null) {
+                                onPlay(PlayRequest(uri = v.uri, title = v.title, playlist = listOf(v), startIndex = 0))
+                            } else {
+                                onPlay(PlayRequest(uri = hero.uri, title = hero.title, isNetwork = hero.uri.startsWith("http")))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
         if (!hasPermission) {
             item {
                 PermissionCard(onRequestPermission)
@@ -338,6 +392,18 @@ private fun VideosTab(
                 )
             }
         } else {
+            if (query.isBlank() && series.isNotEmpty()) {
+                item {
+                    Text("سریال‌ها", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(series, key = { it.name }) { group ->
+                            SeriesCard(group = group, recents = recents) { openSeries = group }
+                        }
+                    }
+                }
+            }
             if (query.isBlank() && folders.isNotEmpty()) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,6 +423,22 @@ private fun VideosTab(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("فایل‌های ویدیویی", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CdmColors.Surface)
+                            .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(12.dp))
+                            .clickable { scope.launch { prefs.setGridView(!settings.gridView) } }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Icon(
+                            if (settings.gridView) Icons.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = if (settings.gridView) "نمای لیستی" else "نمای گرید",
+                            tint = CdmColors.TextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Box {
                         Row(
                             Modifier
@@ -396,24 +478,52 @@ private fun VideosTab(
                     )
                 }
             }
-            items(filtered, key = { it.id }) { video ->
-                VideoRow(
-                    video = video,
-                    isFavorite = video.uri in favorites,
-                    onPlay = {
-                        onPlay(
-                            PlayRequest(
-                                uri = video.uri,
-                                title = video.title,
-                                playlist = filtered,
-                                startIndex = filtered.indexOf(video).coerceAtLeast(0),
+            if (settings.gridView) {
+                items(filtered.chunked(2), key = { row -> row.joinToString("-") { it.id.toString() } }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { video ->
+                            Box(Modifier.weight(1f)) {
+                                PosterCard(
+                                    video = video,
+                                    isFavorite = video.uri in favorites,
+                                    onPlay = {
+                                        onPlay(
+                                            PlayRequest(
+                                                uri = video.uri,
+                                                title = video.title,
+                                                playlist = filtered,
+                                                startIndex = filtered.indexOf(video).coerceAtLeast(0),
+                                            )
+                                        )
+                                    },
+                                    onToggleFavorite = { scope.launch { prefs.toggleFavorite(video.uri) } },
+                                    onInfo = { infoVideo = video },
+                                )
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            } else {
+                items(filtered, key = { it.id }) { video ->
+                    VideoRow(
+                        video = video,
+                        isFavorite = video.uri in favorites,
+                        onPlay = {
+                            onPlay(
+                                PlayRequest(
+                                    uri = video.uri,
+                                    title = video.title,
+                                    playlist = filtered,
+                                    startIndex = filtered.indexOf(video).coerceAtLeast(0),
+                                )
                             )
-                        )
-                    },
-                    onToggleFavorite = { scope.launch { prefs.toggleFavorite(video.uri) } },
-                    onInfo = { infoVideo = video },
-                    onTogglePrivate = { scope.launch { prefs.setPrivate(video.uri, true) } },
-                )
+                        },
+                        onToggleFavorite = { scope.launch { prefs.toggleFavorite(video.uri) } },
+                        onInfo = { infoVideo = video },
+                        onTogglePrivate = { scope.launch { prefs.setPrivate(video.uri, true) } },
+                    )
+                }
             }
         }
         item { Spacer(Modifier.height(6.dp)) }
@@ -421,6 +531,287 @@ private fun VideosTab(
 
     infoVideo?.let { video ->
         VideoInfoDialog(video) { infoVideo = null }
+    }
+    openSeries?.let { group ->
+        SeriesEpisodesDialog(
+            group = group,
+            recents = recents,
+            onPlayEpisode = { index ->
+                openSeries = null
+                val eps = group.episodes.map { it.video }
+                onPlay(
+                    PlayRequest(
+                        uri = eps[index].uri,
+                        title = eps[index].title,
+                        playlist = eps,
+                        startIndex = index,
+                    )
+                )
+            },
+            onDismiss = { openSeries = null },
+        )
+    }
+}
+
+private fun watchedFraction(recent: RecentItem?): Float {
+    if (recent == null || recent.durationMs <= 0) return 0f
+    return (recent.positionMs.toFloat() / recent.durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun SeriesCard(group: SeriesGroup, recents: List<RecentItem>, onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    val byUri = remember(recents) { recents.associateBy { it.uri } }
+    val finished = group.episodes.count { watchedFraction(byUri[it.video.uri]) >= 0.9f }
+    val next = group.episodes.firstOrNull { watchedFraction(byUri[it.video.uri]) < 0.9f }
+    Column(
+        Modifier.width(168.dp).clip(RoundedCornerShape(20.dp))
+            .background(CdmColors.Surface)
+            .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(20.dp))
+            .clickable { onClick() }
+            .padding(10.dp),
+    ) {
+        Box {
+            VideoThumbnail(group.poster, Modifier.fillMaxWidth().height(96.dp))
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(4.dp)
+                    .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.LiveTv, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${faNum(group.episodes.size)} قسمت", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        MarqueeTitle(group.name)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when {
+                next == null -> "همه قسمت‌ها دیده شده"
+                finished > 0 -> "قسمت بعدی: فصل ${faNum(next.season)} قسمت ${faNum(next.episode)}"
+                else -> "از فصل ${faNum(group.episodes.first().season)} قسمت ${faNum(group.episodes.first().episode)} شروع کنید"
+            },
+            color = CdmColors.TextSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(7.dp))
+        LinearProgressIndicator(
+            progress = { if (group.episodes.isEmpty()) 0f else finished.toFloat() / group.episodes.size },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+            color = accent.primary,
+            trackColor = CdmColors.SurfaceRaised,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "${faNum(finished)} از ${faNum(group.episodes.size)} قسمت دیده شده",
+            color = CdmColors.TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun SeriesEpisodesDialog(
+    group: SeriesGroup,
+    recents: List<RecentItem>,
+    onPlayEpisode: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accent = LocalAccent.current
+    val byUri = remember(recents) { recents.associateBy { it.uri } }
+    val nextIndex = group.episodes.indexOfFirst { watchedFraction(byUri[it.video.uri]) < 0.9f }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(group.name, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+                Text(
+                    "${faNum(group.episodes.size)} قسمت",
+                    color = CdmColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(group.episodes.withIndex().toList(), key = { it.value.video.id }) { (index, ep) ->
+                    val fraction = watchedFraction(byUri[ep.video.uri])
+                    val isNext = index == nextIndex
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (isNext) accent.primary.copy(alpha = 0.16f) else CdmColors.SurfaceRaised)
+                            .border(
+                                1.dp,
+                                if (isNext) accent.primary else CdmColors.CardBorder,
+                                RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onPlayEpisode(index) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VideoThumbnail(ep.video, Modifier.size(width = 84.dp, height = 52.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "فصل ${faNum(ep.season)} • قسمت ${faNum(ep.episode)}" +
+                                    if (isNext) "  ← قسمت بعدی" else "",
+                                fontWeight = FontWeight.Bold,
+                                color = if (isNext) accent.primary else CdmColors.TextPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                ep.video.title,
+                                color = CdmColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (fraction > 0f) {
+                                Spacer(Modifier.height(5.dp))
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                    color = accent.primary,
+                                    trackColor = CdmColors.Surface,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "پخش قسمت", tint = accent.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("بستن") } },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MarqueeTitle(title: String) {
+    // Long file names scroll instead of being cut off.
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ContinueWatchingHero(recent: RecentItem, video: VideoItem?, onPlay: () -> Unit) {
+    val accent = LocalAccent.current
+    Column {
+        Text("ادامه تماشا", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .border(1.dp, CdmColors.CardBorder, RoundedCornerShape(22.dp))
+                .clickable { onPlay() },
+        ) {
+            if (video != null) {
+                VideoThumbnail(video, Modifier.fillMaxWidth().height(190.dp))
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(190.dp).background(CdmColors.SurfaceRaised),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Movie, contentDescription = null, tint = CdmColors.TextSecondary, modifier = Modifier.size(54.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(190.dp).background(Color.Black.copy(alpha = 0.35f)))
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp),
+            ) {
+                Text(
+                    recent.title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (recent.durationMs > 0) {
+                        "${formatDuration(recent.positionMs)} از ${formatDuration(recent.durationMs)} • ${formatDuration((recent.durationMs - recent.positionMs).coerceAtLeast(0L))} مانده"
+                    } else formatDuration(recent.positionMs),
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (recent.durationMs > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { (recent.positionMs.toFloat() / recent.durationMs.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        color = accent.primary,
+                        trackColor = Color.White.copy(alpha = 0.3f),
+                    )
+                }
+            }
+            Box(
+                Modifier.align(Alignment.Center).size(62.dp).clip(CircleShape).background(accent.gradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "ادامه پخش", tint = accent.onPrimary, modifier = Modifier.size(34.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosterCard(
+    video: VideoItem,
+    isFavorite: Boolean,
+    onPlay: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    val accent = LocalAccent.current
+    GlassCard(Modifier.fillMaxWidth().clickable { onPlay() }) {
+        Column {
+            Box {
+                VideoThumbnail(video, Modifier.fillMaxWidth().height(118.dp))
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { onToggleFavorite() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = "علاقه‌مندی",
+                        tint = if (isFavorite) accent.primary else Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            MarqueeTitle(video.title)
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    listOf(formatSize(video.sizeBytes), formatResolution(video.width, video.height))
+                        .filter { it.isNotBlank() }.joinToString(" • "),
+                    color = CdmColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    Icons.Filled.Info,
+                    contentDescription = "اطلاعات",
+                    tint = CdmColors.TextSecondary,
+                    modifier = Modifier.size(18.dp).clickable { onInfo() }.padding(1.dp),
+                )
+            }
+        }
     }
 }
 
@@ -573,13 +964,7 @@ private fun VideoRow(
             VideoThumbnail(video, Modifier.size(width = 118.dp, height = 72.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    video.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MarqueeTitle(video.title)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     listOf(
@@ -966,10 +1351,10 @@ private fun SettingsTab(settings: AppSettings, prefs: Prefs, videos: List<VideoI
             }
         }
 
-        item { SectionTitle("رنگ برنامه") }
+        item { SectionTitle("تم برنامه") }
         item {
             GlassCard(Modifier.fillMaxWidth()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(ACCENTS, key = { it.key }) { palette ->
                         val selected = settings.accent == palette.key
                         Column(
@@ -978,20 +1363,52 @@ private fun SettingsTab(settings: AppSettings, prefs: Prefs, videos: List<VideoI
                                 scope.launch { prefs.setAccent(palette.key) }
                             },
                         ) {
+                            // Mini player preview card in this theme.
                             Box(
-                                Modifier.size(52.dp).clip(CircleShape)
-                                    .background(palette.gradient)
-                                    .then(
-                                        if (selected) Modifier.border(2.5.dp, Color.White, CircleShape)
-                                        else Modifier.border(1.dp, CdmColors.CardBorder, CircleShape)
-                                    ),
-                                contentAlignment = Alignment.Center,
+                                Modifier.width(104.dp).height(132.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(CdmColors.Background)
+                                    .border(
+                                        if (selected) 2.5.dp else 1.dp,
+                                        if (selected) palette.primary else CdmColors.CardBorder,
+                                        RoundedCornerShape(16.dp),
+                                    )
+                                    .padding(9.dp),
                             ) {
+                                Column(Modifier.fillMaxSize()) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(52.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.gradient),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = palette.onPrimary, modifier = Modifier.size(26.dp))
+                                    }
+                                    Spacer(Modifier.height(9.dp))
+                                    Box(Modifier.fillMaxWidth(0.85f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(palette.primary))
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(Modifier.fillMaxWidth(0.6f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(CdmColors.SurfaceRaised))
+                                    Spacer(Modifier.weight(1f))
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                    ) {
+                                        repeat(3) {
+                                            Box(Modifier.size(9.dp).clip(CircleShape).background(if (it == 1) palette.primary else CdmColors.SurfaceRaised))
+                                        }
+                                    }
+                                }
                                 if (selected) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = palette.onPrimary, modifier = Modifier.size(22.dp))
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape)
+                                            .background(palette.gradient),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = palette.onPrimary, modifier = Modifier.size(14.dp))
+                                    }
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(7.dp))
                             Text(
                                 palette.label,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1020,6 +1437,18 @@ private fun SettingsTab(settings: AppSettings, prefs: Prefs, videos: List<VideoI
                         checked = settings.gesturesEnabled,
                         icon = Icons.Filled.PlayArrow,
                     ) { value -> scope.launch { prefs.setGestures(value) } }
+                    ToggleRow(
+                        title = "حالت شب محافظ چشم",
+                        desc = "نور آبی ویدیو کمتر و تصویر گرم‌تر می‌شود",
+                        checked = settings.nightMode,
+                        icon = Icons.Filled.DarkMode,
+                    ) { value -> scope.launch { prefs.setNightMode(value) } }
+                    ToggleRow(
+                        title = "نمای گرید ویدیوها",
+                        desc = "کارت‌های بزرگ پوستر به‌جای لیست",
+                        checked = settings.gridView,
+                        icon = Icons.Filled.GridView,
+                    ) { value -> scope.launch { prefs.setGridView(value) } }
                     ToggleRow(
                         title = "پخش در پس‌زمینه",
                         desc = "با خروج از برنامه، صدای ویدیو ادامه پیدا کند",
