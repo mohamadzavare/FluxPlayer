@@ -24,7 +24,9 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -52,6 +54,8 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -82,6 +86,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -109,10 +114,12 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -138,6 +145,7 @@ import com.cdm.player.data.Prefs
 import com.cdm.player.service.PlaybackService
 import com.cdm.player.engine.AudioFx
 import com.cdm.player.engine.CastHelper
+import com.cdm.player.engine.SubtitleSearch
 import com.cdm.player.service.PlayerHolder
 import com.cdm.player.ui.theme.CdmColors
 import com.cdm.player.ui.theme.LocalAccent
@@ -245,7 +253,7 @@ private fun parseSrtVtt(content: String): List<SubCue> {
     return cues.sortedBy { it.startMs }
 }
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     request: PlayRequest,
@@ -273,7 +281,8 @@ fun PlayerScreen(
     var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var aspectMode by remember { mutableStateOf(AspectMode.Fit) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var scrubbing by remember { mutableStateOf<Float?>(null) }
+    var scrubbing by remember { mutableStateOf<Long?>(null) }
+    var seekSettleUntilMs by remember { mutableLongStateOf(0L) }
 
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -285,6 +294,8 @@ fun PlayerScreen(
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showTrimDialog by remember { mutableStateOf(false) }
+    var nightMode by remember(settings.nightMode) { mutableStateOf(settings.nightMode) }
+    var downloadingFaSub by remember { mutableStateOf(false) }
     var childLocked by remember { mutableStateOf(false) }
     var sleepMinutes by remember { mutableStateOf<Int?>(null) }
     var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
@@ -310,6 +321,27 @@ fun PlayerScreen(
         playlist.getOrNull(index)?.uri ?: request.uri
     fun titleAt(index: Int): String =
         playlist.getOrNull(index)?.title ?: request.title
+
+    // Smart auto-rotation: player follows the phone via sensor (even if the
+    // system auto-rotate lock is on, like MX Player). Rotate button cycles
+    // auto -> lock landscape -> lock portrait -> auto.
+    var orientationMode by remember { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR) }
+    fun cycleOrientation() {
+        orientationMode = when (orientationMode) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
+        activity?.requestedOrientation = orientationMode
+        val label = when (orientationMode) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE -> "چرخش: قفل افقی"
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT -> "چرخش: قفل عمودی"
+            else -> "چرخش: خودکار"
+        }
+        Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+    }
 
     fun savePositionNow() {
         val pos = player.currentPosition
@@ -451,7 +483,9 @@ fun PlayerScreen(
         var ticks = 0
         while (true) {
             delay(250)
-            if (scrubbing == null) positionMs = player.currentPosition.coerceAtLeast(0L)
+            if (scrubbing == null && System.currentTimeMillis() >= seekSettleUntilMs) {
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+            }
             durationMs = player.duration.takeIf { it > 0 } ?: durationMs
             bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
             currentIndex = player.currentMediaItemIndex
@@ -466,8 +500,8 @@ fun PlayerScreen(
     }
 
     // ------------------------------------------------------- auto-hide
-    LaunchedEffect(controlsVisible, controlsTick, isPlaying, locked, showAudioDialog, showSubtitleDialog, showInfoDialog) {
-        if (controlsVisible && isPlaying && !locked &&
+    LaunchedEffect(controlsVisible, controlsTick, isPlaying, locked, scrubbing, showAudioDialog, showSubtitleDialog, showInfoDialog) {
+        if (controlsVisible && isPlaying && !locked && scrubbing == null &&
             !showAudioDialog && !showSubtitleDialog && !showInfoDialog
         ) {
             delay(3_000)
@@ -512,6 +546,10 @@ fun PlayerScreen(
     // ------------------------------------------- immersive / keep awake / PiP
     DisposableEffect(activity) {
         val window = activity?.window
+        // Follow phone rotation while playing; restore previous on exit.
+        val previousOrientation =
+            activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         controller?.systemBarsBehavior =
@@ -545,7 +583,7 @@ fun PlayerScreen(
             }
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = previousOrientation
             // Restore window brightness if gestures changed it.
             window?.let {
                 val attrs = it.attributes
@@ -626,6 +664,57 @@ fun PlayerScreen(
                 ).show()
             }
         }
+    }
+
+    // One-tap Persian subtitle: search OpenSubtitles (fa), download the
+    // most-downloaded SRT and attach it; fall back to the manual dialog.
+    fun downloadPersianSubtitle() {
+        if (downloadingFaSub) return
+        downloadingFaSub = true
+        Toast.makeText(context, "در حال جستجوی زیرنویس فارسی…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val result = runCatching {
+                val results = SubtitleSearch.search(currentTitle, "fa")
+                val best = results.firstOrNull()
+                    ?: throw IllegalStateException("زیرنویس فارسی برای این ویدیو پیدا نشد")
+                SubtitleSearch.download(best, context.cacheDir)
+            }
+            downloadingFaSub = false
+            result.onSuccess { file ->
+                val content = withContext(Dispatchers.IO) {
+                    runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                }
+                val cues = content?.let { parseSrtVtt(it) }.orEmpty()
+                if (cues.isEmpty()) {
+                    Toast.makeText(context, "زیرنویس فارسی خوانده نشد", Toast.LENGTH_LONG).show()
+                } else {
+                    externalCues = cues
+                    externalSubName = file.name
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    Toast.makeText(context, "زیرنویس فارسی اضافه شد", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { e ->
+                Toast.makeText(
+                    context,
+                    e.message ?: "دانلود زیرنویس فارسی ناموفق بود",
+                    Toast.LENGTH_LONG,
+                ).show()
+                showOnlineSubDialog = true
+            }
+        }
+    }
+
+    fun toggleNightMode() {
+        nightMode = !nightMode
+        scope.launch { prefs.setNightMode(nightMode) }
+        Toast.makeText(
+            context,
+            if (nightMode) "حالت شب روشن شد" else "حالت شب خاموش شد",
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     fun takeScreenshot() {
@@ -770,7 +859,7 @@ fun PlayerScreen(
                 onDoubleTapSeek = { forward ->
                     val delta = if (forward) 10_000L else -10_000L
                     val target = (player.currentPosition + delta)
-                        .coerceIn(0L, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                        .coerceIn(0L, durationMs.takeIf { it > 1_000L }?.minus(500L) ?: Long.MAX_VALUE)
                     player.seekTo(target)
                     positionMs = target
                     doubleTapSide = if (forward) 1 else -1
@@ -778,9 +867,13 @@ fun PlayerScreen(
                     controlsTick++
                 },
                 onSeekPreview = { preview -> seekPreviewMs = preview },
-                onSeekCommit = { target ->
+                onSeekCommit = { rawTarget ->
+                    val target = if (durationMs > 1_000L) {
+                        rawTarget.coerceIn(0L, durationMs - 500L)
+                    } else rawTarget.coerceAtLeast(0L)
                     player.seekTo(target)
                     positionMs = target
+                    seekSettleUntilMs = System.currentTimeMillis() + 1_200L
                     seekPreviewMs = null
                     controlsTick++
                 },
@@ -788,6 +881,18 @@ fun PlayerScreen(
                     gestureText = text
                     gestureIcon = icon
                 },
+            )
+        }
+
+        // Night eye-care: warm filter over the video (below controls).
+        if (nightMode) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color(0xFFFF8C1A).copy(alpha = 0.13f)),
+            )
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.07f)),
             )
         }
 
@@ -978,7 +1083,7 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                         )
                         if (playlist.size > 1) {
                             Text(
@@ -1068,19 +1173,23 @@ fun PlayerScreen(
                                 leadingIcon = { Icon(Icons.Filled.ScreenRotation, contentDescription = null) },
                                 onClick = {
                                     showMoreMenu = false
-                                    val current = activity?.requestedOrientation
-                                    activity?.requestedOrientation =
-                                        if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                        } else {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        }
+                                    cycleOrientation()
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("دانلود زیرنویس") },
+                                text = { Text("زیرنویس فارسی با یک لمس") },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                onClick = { showMoreMenu = false; downloadPersianSubtitle() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("جستجوی دستی زیرنویس") },
                                 leadingIcon = { Icon(Icons.Filled.Subtitles, contentDescription = null) },
                                 onClick = { showMoreMenu = false; showOnlineSubDialog = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (nightMode) "خاموش کردن حالت شب" else "حالت شب محافظ چشم") },
+                                leadingIcon = { Icon(Icons.Filled.DarkMode, contentDescription = null) },
+                                onClick = { showMoreMenu = false; toggleNightMode() },
                             )
                             DropdownMenuItem(
                                 text = { Text("اکولایزر و تقویت صدا") },
@@ -1226,26 +1335,48 @@ fun PlayerScreen(
                     Spacer(Modifier.height(4.dp))
                 }
 
-                // Seek bar + times
-                val shownPosition = scrubbing?.toLong() ?: positionMs
+                // Seek bar + times. Forced LTR: in RTL the Material slider
+                // mirrors its track but touch mapping fights the thumb, so
+                // dragging jumped (often to the end). LTR = drag right is
+                // forward, current time left, remaining right, like MX/VLC.
+                val shownPosition = (scrubbing ?: positionMs)
+                    .coerceIn(0L, if (durationMs > 0) durationMs else Long.MAX_VALUE)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(formatDuration(shownPosition), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Slider(
                             value = if (durationMs > 0) {
-                                shownPosition.toFloat().coerceIn(0f, durationMs.toFloat())
+                                (shownPosition.toDouble() / durationMs.toDouble())
+                                    .toFloat().coerceIn(0f, 1f)
                             } else 0f,
-                            onValueChange = { scrubbing = it },
+                            onValueChange = { fraction ->
+                                if (durationMs > 0) {
+                                    scrubbing = (fraction.coerceIn(0f, 1f).toDouble() *
+                                        durationMs.toDouble()).toLong()
+                                        .coerceIn(0L, durationMs)
+                                    controlsVisible = true
+                                }
+                            },
                             onValueChangeFinished = {
-                                scrubbing?.let { target ->
-                                    player.seekTo(target.toLong())
-                                    positionMs = target.toLong()
+                                scrubbing?.let { rawTarget ->
+                                    // Never seek to the exact end (ENDED jump).
+                                    val target = if (durationMs > 1_000L) {
+                                        rawTarget.coerceIn(0L, durationMs - 500L)
+                                    } else rawTarget.coerceAtLeast(0L)
+                                    player.seekTo(target)
+                                    positionMs = target
+                                    // Let the async seek land before the
+                                    // ticker may overwrite the thumb.
+                                    seekSettleUntilMs = System.currentTimeMillis() + 1_200L
                                 }
                                 scrubbing = null
                                 controlsVisible = true
+                                controlsTick++
                             },
-                            valueRange = 0f..(durationMs.takeIf { it > 0 } ?: 1L).toFloat(),
+                            valueRange = 0f..1f,
+                            enabled = durationMs > 0,
                             colors = SliderDefaults.colors(
                                 thumbColor = accent.primary,
                                 activeTrackColor = accent.primary,
@@ -1272,6 +1403,7 @@ fun PlayerScreen(
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.labelLarge,
                     )
+                }
                 }
 
                 // Bottom action row
@@ -1344,6 +1476,26 @@ fun PlayerScreen(
                         Text("زیرنویس", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(onClick = { downloadPersianSubtitle() }, enabled = !downloadingFaSub) {
+                            if (downloadingFaSub) {
+                                CircularProgressIndicator(color = accent.primary, modifier = Modifier.size(22.dp))
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = "زیرنویس فارسی", tint = accent.primary)
+                            }
+                        }
+                        Text("زیرنویس فارسی", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(onClick = { toggleNightMode() }) {
+                            Icon(
+                                Icons.Filled.DarkMode,
+                                contentDescription = "حالت شب",
+                                tint = if (nightMode) accent.primary else Color.White,
+                            )
+                        }
+                        Text("حالت شب", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(onClick = {
                             val modes = AspectMode.entries
                             aspectMode = modes[(modes.indexOf(aspectMode) + 1) % modes.size]
@@ -1354,15 +1506,7 @@ fun PlayerScreen(
                         Text(aspectMode.label, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = {
-                            val current = activity?.requestedOrientation
-                            activity?.requestedOrientation =
-                                if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                }
-                        }) {
+                        IconButton(onClick = { cycleOrientation() }) {
                             Icon(Icons.Filled.ScreenRotation, contentDescription = "چرخش", tint = Color.White)
                         }
                         Text("چرخش", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
@@ -1612,7 +1756,7 @@ private fun GestureLayer(
                             1 -> {
                                 val dur = durationState.value
                                 if (dur > 0) {
-                                    val delta = (totalX / size.width * dur).toLong()
+                                    val delta = (totalX / size.width * minOf(dur, 180_000L)).toLong()
                                     onSeekPreview((startPos + delta).coerceIn(0L, dur))
                                 }
                             }
@@ -1652,7 +1796,7 @@ private fun GestureLayer(
                     onDragEnd = {
                         val dur = durationState.value
                         if (mode == 1 && dur > 0) {
-                            val delta = (totalX / size.width * dur).toLong()
+                            val delta = (totalX / size.width * minOf(dur, 180_000L)).toLong()
                             onSeekCommit((startPos + delta).coerceIn(0L, dur))
                         } else {
                             onSeekPreview(null)
