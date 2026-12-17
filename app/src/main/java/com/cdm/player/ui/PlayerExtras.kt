@@ -345,19 +345,34 @@ fun BookmarksDialog(
     val scope = rememberCoroutineScope()
     val all by prefs.bookmarks.collectAsState(initial = emptyList())
     val mine = all.filter { it.uri == uri }
+    var note by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("بوکمارک‌ها", fontWeight = FontWeight.Bold) },
         text = {
             Column {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("یادداشت برای این صحنه (اختیاری)", color = CdmColors.TextSecondary) },
+                    shape = RoundedCornerShape(13.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = LocalAccent.current.primary,
+                        unfocusedBorderColor = CdmColors.CardBorder,
+                    ),
+                )
                 TextButton(onClick = {
+                    val label = note.trim().ifBlank { "بوکمارک ${formatDuration(currentPositionMs)}" }
+                    note = ""
                     scope.launch {
                         prefs.addBookmark(
                             Bookmark(
                                 uri = uri,
                                 title = title,
                                 positionMs = currentPositionMs,
-                                label = "بوکمارک ${formatDuration(currentPositionMs)}",
+                                label = label,
                                 createdMs = System.currentTimeMillis(),
                             )
                         )
